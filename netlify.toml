@@ -1,0 +1,10 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"
+  # Public Supabase settings (the publishable key is meant to be in the browser;
+  # data is protected by login + Row Level Security).
+  VITE_SUPABASE_URL = "https://rrptalybbcwopjcmynmk.supabase.co"
+  VITE_SUPABASE_ANON_KEY = "sb_publishable_RttynhkFgWcMp5Gee01gzA_LyprILm0"

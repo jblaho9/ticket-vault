@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { useStore, errText } from '../store'
 import type { Lot, Pull } from '../types'
-import { Badge, Check, Datalist, DateInput, Empty, Field, Modal, Money, NumInput, SaveBar, Select, Stat, TextArea, TextInput, useForm } from '../components/ui'
-import { Attachments, ContactPicker, CurrencyFields, EventPicker } from '../components/pickers'
+import { Check, Datalist, DateInput, Empty, Field, Modal, Money, NumInput, SaveBar, Select, TextArea, TextInput, useForm } from '../components/ui'
+import { Attachments, ContactPicker, CurrencyFields, EventPicker, useToday } from '../components/pickers'
+import { MonthGroup, StatusTag, Stub, daysLabel, groupByMonth } from '../components/agenda'
 import { LotForm } from './LotForm'
-import { fmtDate, fmtMoney, pullClientOwes, pullerOutstanding, pullerTotalDue, pullProfit, salesOf, todayISO } from '../lib/calc'
+import { fmtEur, needsAttention, pullClientOwes, pullerOutstanding, pullerTotalDue, pullProfit, pullStatus, salesOf, todayISO, type Status } from '../lib/calc'
 
 const DEALS = [
   { value: 'fee' as const, label: 'Fixný poplatok' },
@@ -107,107 +107,151 @@ export function PullForm({ pull, onClose }: { pull?: Pull; onClose(): void }) {
   )
 }
 
+
 export default function PullsPage() {
   const { data, eventById, contactById, update } = useStore()
+  const today = useToday()
   const [tab, setTab] = useState<'others' | 'me'>('others')
   const [edit, setEdit] = useState<Pull | 'new' | null>(null)
   const [lotEdit, setLotEdit] = useState<Lot | 'new' | null>(null)
   const [showDone, setShowDone] = useState(false)
 
-  const pulls = data.pulls
-    .filter((p) => showDone || !p.settled || !p.transferred)
-    .sort((a, b) => (eventById(a.event_id)?.event_date ?? '9999').localeCompare(eventById(b.event_id)?.event_date ?? '9999'))
-  const myPulls = data.lots
-    .filter((l) => l.puller_id)
-    .filter((l) => showDone || !l.pull_settled || !l.pull_received)
-    .sort((a, b) => (eventById(a.event_id)?.event_date ?? '9999').localeCompare(eventById(b.event_id)?.event_date ?? '9999'))
-
   const othersProfit = data.pulls.reduce((a, p) => a + pullProfit(p), 0)
   const clientsOwe = data.pulls.reduce((a, p) => a + pullClientOwes(p), 0)
   const iOwe = data.lots.reduce((a, l) => a + pullerOutstanding(l, data.sales), 0)
+
+  // Pulls for others, grouped by event
+  const pulls = data.pulls
+    .map((p) => ({ p, ev: eventById(p.event_id), status: pullStatus(p, eventById(p.event_id), today) }))
+    .filter((x) => showDone || needsAttention(x.status))
+  const byEvent = new Map<string, typeof pulls>()
+  for (const x of pulls) {
+    const k = x.p.event_id ?? `none:${x.p.details ?? ''}`
+    if (!byEvent.has(k)) byEvent.set(k, [])
+    byEvent.get(k)!.push(x)
+  }
+  const eventGroups = [...byEvent.values()].sort((a, b) =>
+    (a[0].ev?.event_date ?? '9999').localeCompare(b[0].ev?.event_date ?? '9999'),
+  )
+
+  // Pulls for me = purchases with a puller
+  const mine = data.lots
+    .filter((l) => l.puller_id)
+    .map((l) => {
+      const ev = eventById(l.event_id)
+      const owed = pullerOutstanding(l, data.sales)
+      const status: Status = !l.pull_received
+        ? { label: 'Čaká na lístky', tone: 'wait' }
+        : owed > 0.004
+          ? { label: `Dlžím ${fmtEur(owed)}`, tone: 'act' }
+          : { label: 'Hotovo', tone: 'done' }
+      return { l, ev, owed, status }
+    })
+    .filter((x) => showDone || needsAttention(x.status))
+
+  const paidInFull = (p: Pull) => update('pulls', p.id, { received: Math.max(p.received, p.agreed || 0, p.cost || 0), settled: true })
 
   return (
     <div className="page">
       <div className="page-head">
         <h1>Pully</h1>
         {tab === 'others'
-          ? <button className="btn primary" onClick={() => setEdit('new')}>+ Pull pre niekoho</button>
-          : <button className="btn primary" onClick={() => setLotEdit('new')}>+ Niekto pullol pre mňa</button>}
-      </div>
-      <div className="stats">
-        <Stat label="Zisk z pullov pre iných" value={<Money value={othersProfit} signed />} />
-        <Stat label="Klienti mi dlžia" value={<Money value={clientsOwe} />} />
-        <Stat label="Dlžím pullerom" value={<Money value={iOwe} />} />
-      </div>
-      <div className="tabs">
-        <button className={`tab ${tab === 'others' ? 'on' : ''}`} onClick={() => setTab('others')}>Ja kupujem pre iných ({data.pulls.length})</button>
-        <button className={`tab ${tab === 'me' ? 'on' : ''}`} onClick={() => setTab('me')}>Iní kupujú pre mňa ({data.lots.filter((l) => l.puller_id).length})</button>
-        <label className="check push-right"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> <span>Aj vybavené</span></label>
+          ? <button className="btn primary" onClick={() => setEdit('new')}>Pridať pull</button>
+          : <button className="btn primary" onClick={() => setLotEdit('new')}>Pridať pull pre mňa</button>}
       </div>
 
-      {tab === 'others' && (pulls.length === 0 ? <Empty>Žiadne otvorené pully pre iných.</Empty> : (
-        <div className="cards">
-          {pulls.map((p) => {
-            const ev = eventById(p.event_id)
+      <div className="summary">
+        <span>Zarobené na pulloch <Money value={othersProfit} signed /></span>
+        <span>Dlžia mi <strong className={clientsOwe > 0.004 ? 'neg' : ''}><Money value={clientsOwe} /></strong></span>
+        <span>Dlžím ja <strong className={iOwe > 0.004 ? 'neg' : ''}><Money value={iOwe} /></strong></span>
+      </div>
+
+      <div className="segmented" role="tablist">
+        <button role="tab" aria-selected={tab === 'others'} className={tab === 'others' ? 'on' : ''} onClick={() => setTab('others')}>Kupujem pre iných</button>
+        <button role="tab" aria-selected={tab === 'me'} className={tab === 'me' ? 'on' : ''} onClick={() => setTab('me')}>Kupujú pre mňa</button>
+      </div>
+      <label className="check toggle-done"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> <span>Zobraziť aj vybavené</span></label>
+
+      {tab === 'others' && (eventGroups.length === 0 ? (
+        <Empty>Žiadne otvorené pully. <button className="link accent" onClick={() => setEdit('new')}>Pridať pull</button></Empty>
+      ) : (
+        <div className="event-groups">
+          {eventGroups.map((group) => {
+            const ev = group[0].ev
+            const earned = group.reduce((a, x) => a + (x.p.agreed || x.p.received) - x.p.cost, 0)
             return (
-              <div key={p.id} className="card">
-                <button className="card-main" onClick={() => setEdit(p)}>
-                  <div className="lot-top">
-                    <div>
-                      <div className="lot-title">{contactById(p.client_id)?.name ?? '—'} · {ev?.name ?? p.details ?? 'Pull'}</div>
-                      <div className="muted small">{fmtDate(ev?.event_date)} · {p.quantity} ks{p.details && ev ? ` · ${p.details}` : ''}</div>
+              <section key={ev?.id ?? group[0].p.id} className="event-group">
+                <header className="event-group-head">
+                  <Stub date={ev?.event_date} today={today} />
+                  <div>
+                    <h2>{ev?.name ?? group[0].p.details ?? 'Bez podujatia'}</h2>
+                    <p className="dim">{group.length === 1 ? '1 pull' : `${group.length} pully`}, spolu <Money value={earned} />{daysLabel(ev?.event_date, today) && `, ${daysLabel(ev?.event_date, today)}`}</p>
+                  </div>
+                </header>
+                <div className="rows">
+                  {group.map(({ p, status }) => (
+                    <div key={p.id} className="row compact">
+                      <button className="row-click" onClick={() => setEdit(p)}>
+                        <span className="row-main">
+                          <span className="row-title">{contactById(p.client_id)?.name ?? 'Bez mena'}</span>
+                          <span className="row-sub dim">
+                            {p.account && <span className="acct">{p.account}</span>}
+                            {p.quantity > 1 && <span>{p.quantity} ks</span>}
+                          </span>
+                        </span>
+                        <span className="row-end">
+                          <span className="amount"><Money value={(p.agreed || p.received) - p.cost} /></span>
+                          <StatusTag status={status} />
+                        </span>
+                      </button>
+                      {status.label === 'Poslať lístky' && (
+                        <button className="quick" onClick={() => update('pulls', p.id, { transferred: true })}>Odoslané</button>
+                      )}
+                      {status.tone !== 'done' && status.label !== 'Poslať lístky' && (
+                        <button className="quick" onClick={() => paidInFull(p)}>Zaplatil</button>
+                      )}
                     </div>
-                    <Money value={pullProfit(p)} signed />
-                  </div>
-                  {p.account && <div className="small mono">📧 {p.account}</div>}
-                  <div className="small">
-                    {p.cost ? `Zaplatil som ${fmtMoney(p.cost, p.currency)} · ` : ''}
-                    {p.agreed ? `dohodnuté ${fmtMoney(p.agreed, p.currency)} · ` : ''}dostal {fmtMoney(p.received, p.currency)}
-                    {pullClientOwes(p) > 0.004 && <> · <Badge tone="red">dlží <Money value={pullClientOwes(p)} /></Badge></>}
-                    {p.deal && ` · ${DEALS.find((d) => d.value === p.deal)?.label}`}{p.deal_note ? ` (${p.deal_note})` : ''}
-                  </div>
-                </button>
-                <div className="card-actions">
-                  <label className="toggle"><input type="checkbox" checked={p.transferred} onChange={(e) => update('pulls', p.id, { transferred: e.target.checked })} />{p.transferred ? <Badge tone="green">lístky odoslané</Badge> : <Badge tone="amber">lístky neodoslané</Badge>}</label>
-                  <label className="toggle"><input type="checkbox" checked={p.settled} onChange={(e) => update('pulls', p.id, { settled: e.target.checked, received: e.target.checked ? Math.max(p.received, p.agreed || 0) : p.received })} />{p.settled ? <Badge tone="green">vyrovnané</Badge> : <Badge tone="amber">nevyrovnané</Badge>}</label>
+                  ))}
                 </div>
-              </div>
+              </section>
             )
           })}
         </div>
       ))}
 
-      {tab === 'me' && (myPulls.length === 0 ? <Empty>Žiadne otvorené pully pre teba. Pull pre teba sa zapisuje ako nákup s vyplneným pullerom.</Empty> : (
-        <div className="cards">
-          {myPulls.map((l) => {
-            const ev = eventById(l.event_id)
-            const due = pullerTotalDue(l, salesOf(l.id, data.sales))
-            const owed = pullerOutstanding(l, data.sales)
-            return (
-              <div key={l.id} className="card">
-                <button className="card-main" onClick={() => setLotEdit(l)}>
-                  <div className="lot-top">
-                    <div>
-                      <div className="lot-title">{contactById(l.puller_id)?.name ?? '—'} · {ev?.name ?? 'Bez podujatia'}</div>
-                      <div className="muted small">{fmtDate(ev?.event_date)} · {l.quantity} ks{l.section ? ` · sek. ${l.section}` : ''}</div>
-                    </div>
-                    {owed > 0.004 ? <Badge tone="red">dlžím <Money value={owed} /></Badge> : <Badge tone="green">nič nedlžím</Badge>}
-                  </div>
-                  {l.account && <div className="small mono">📧 jeho účet: {l.account}</div>}
-                  <div className="small">
-                    Lístky {fmtMoney(l.purchase_price, l.currency)} + poplatok {fmtMoney(l.pull_fee)}{l.pull_share_pct ? ` + ${l.pull_share_pct}% zo zisku` : ''} · spolu <Money value={due} /> · zaplatené {fmtMoney(l.pull_paid)}
-                  </div>
+      {tab === 'me' && (mine.length === 0 ? (
+        <Empty>Žiadne otvorené pully pre teba. <button className="link accent" onClick={() => setLotEdit('new')}>Pridať pull pre mňa</button></Empty>
+      ) : (
+        groupByMonth(mine, (x) => x.ev?.event_date).map((g) => (
+          <MonthGroup key={g.key} label={g.label}>
+            {g.items.map(({ l, ev, owed, status }) => (
+              <div key={l.id} className="row">
+                <button className="row-click" onClick={() => setLotEdit(l)}>
+                  <Stub date={ev?.event_date} today={today} />
+                  <span className="row-main">
+                    <span className="row-title">{ev?.name ?? 'Bez podujatia'}</span>
+                    <span className="row-sub">
+                      <span className="who">od {contactById(l.puller_id)?.name ?? '?'}</span>
+                      <span>{l.quantity} ks</span>
+                    </span>
+                    {l.account && <span className="row-sub dim"><span className="acct">{l.account}</span></span>}
+                  </span>
+                  <span className="row-end">
+                    <span className="amount"><Money value={pullerTotalDue(l, salesOf(l.id, data.sales))} /><small>patrí mu</small></span>
+                    <StatusTag status={status} />
+                  </span>
                 </button>
-                <div className="card-actions">
-                  <label className="toggle"><input type="checkbox" checked={l.pull_received} onChange={(e) => update('lots', l.id, { pull_received: e.target.checked })} />{l.pull_received ? <Badge tone="green">lístky mám</Badge> : <Badge tone="amber">lístky neposlal</Badge>}</label>
-                  <label className="toggle"><input type="checkbox" checked={l.pull_settled} onChange={(e) => update('lots', l.id, { pull_settled: e.target.checked, pull_paid: e.target.checked ? Math.max(l.pull_paid, Math.round(due * 100) / 100) : l.pull_paid })} />{l.pull_settled ? <Badge tone="green">vyrovnané</Badge> : <Badge tone="amber">nevyrovnané</Badge>}</label>
-                </div>
+                {!l.pull_received && (
+                  <button className="quick" onClick={() => update('lots', l.id, { pull_received: true })}>Lístky prišli</button>
+                )}
+                {l.pull_received && owed > 0.004 && (
+                  <button className="quick" onClick={() => update('lots', l.id, { pull_settled: true, pull_paid: Math.round(pullerTotalDue(l, salesOf(l.id, data.sales)) * 100) / 100 })}>Zaplatené</button>
+                )}
               </div>
-            )
-          })}
-        </div>
+            ))}
+          </MonthGroup>
+        ))
       ))}
-      <p className="muted small">Tip: pull pre teba sa správa ako bežný nákup – lístky sú v <Link to="/vstupenky?f=pulls">Vstupenkách</Link> a pri predaji sa automaticky ráta podiel pullera.</p>
 
       {edit && <PullForm pull={edit === 'new' ? undefined : edit} onClose={() => setEdit(null)} />}
       {lotEdit && <LotForm lot={lotEdit === 'new' ? undefined : lotEdit} pullMode onClose={() => setLotEdit(null)} />}

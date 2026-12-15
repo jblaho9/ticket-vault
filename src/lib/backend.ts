@@ -20,7 +20,10 @@ export interface Backend {
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
-export const supabase: SupabaseClient | null = url && key ? createClient(url, key) : null
+// VITE_DEMO=1 forces the local demo mode (for trying things out without touching real data).
+const demo = import.meta.env.VITE_DEMO === '1'
+
+export const supabase: SupabaseClient | null = url && key && !demo ? createClient(url, key) : null
 
 const BUCKET = 'tm-attachments'
 

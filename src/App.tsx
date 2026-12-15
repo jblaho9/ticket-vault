@@ -16,8 +16,8 @@ const NAV = [
   { to: '/', label: 'Prehľad', icon: '◧', main: true },
   { to: '/vstupenky', label: 'Vstupenky', icon: '🎟', main: true },
   { to: '/pully', label: 'Pully', icon: '⇄', main: true },
-  { to: '/financie', label: 'Financie', icon: '€', main: true },
-  { to: '/podujatia', label: 'Podujatia', icon: '📅' },
+  { to: '/podujatia', label: 'Kalendár', icon: '▦', main: true },
+  { to: '/financie', label: 'Financie', icon: '€' },
   { to: '/kontakty', label: 'Kontakty', icon: '👥' },
   { to: '/statistiky', label: 'Štatistiky', icon: '📊' },
   { to: '/nastavenia', label: 'Nastavenia', icon: '⚙' },
@@ -58,7 +58,7 @@ function Shell({ email }: { email: string | null }) {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">🎟 Ticket Manager</div>
+        <div className="brand"><span className="brand-mark" aria-hidden />Ticket Manager</div>
         <nav>
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'} className="nav-item">
@@ -132,7 +132,7 @@ function Login() {
   return (
     <div className="login">
       <form className="card login-card" onSubmit={submit}>
-        <h1>🎟 Ticket Manager</h1>
+        <h1><span className="brand-mark" aria-hidden />Ticket Manager</h1>
         <label className="field"><span className="field-label">E-mail</span>
           <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>

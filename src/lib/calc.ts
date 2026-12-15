@@ -62,6 +62,48 @@ export function lotState(lot: Lot, sales: Sale[], event: EventRow | undefined, t
   return lot.status === 'listed' ? 'listed' : 'in_stock'
 }
 
+// ---------- Next step (one status per item) ----------
+
+/** act = needs doing, wait = waiting on someone else, bad = late / owed, done, muted */
+export type StatusTone = 'act' | 'wait' | 'bad' | 'done' | 'muted'
+export interface Status { label: string; tone: StatusTone }
+
+export const needsAttention = (s: Status) => s.tone === 'act' || s.tone === 'bad' || s.tone === 'wait'
+
+/** The single most important next step for a purchase. */
+export function lotStatus(lot: Lot, sales: Sale[], event: EventRow | undefined, today = todayISO()): Status {
+  const own = salesOf(lot.id, sales)
+  const st = lotState(lot, sales, event, today)
+  const daysTo = event?.event_date ? daysBetween(today, event.event_date) : 999
+  if (st === 'cancelled') return { label: 'Zrušené', tone: 'muted' }
+  if (lot.puller_id && !lot.pull_received && daysTo >= 0)
+    return { label: 'Čaká na lístky od pullera', tone: daysTo <= 5 ? 'bad' : 'wait' }
+  const undelivered = own.filter((s) => !s.delivered)
+  if (undelivered.length) {
+    const late = undelivered.some((s) => s.delivery_deadline && s.delivery_deadline < today) || daysTo < 0
+    return { label: 'Doručiť kupujúcemu', tone: late || daysTo <= 2 ? 'bad' : 'act' }
+  }
+  const rem = remainingQty(lot, sales)
+  if (st === 'expired') return { label: `Nepredané ${rem} ks po termíne`, tone: 'bad' }
+  if (rem > 0) {
+    if (lot.status === 'listed') return { label: `V ponuke, ${rem} ks`, tone: daysTo <= 7 ? 'act' : 'wait' }
+    return { label: `Predať ${rem} ks`, tone: 'act' }
+  }
+  if (own.some((s) => !s.paid)) return { label: 'Čaká na výplatu', tone: 'wait' }
+  if (pullerOutstanding(lot, sales) > 0.004) return { label: 'Vyrovnať s pullerom', tone: 'act' }
+  return { label: 'Hotovo', tone: 'done' }
+}
+
+/** The single most important next step for a pull I did for someone. */
+export function pullStatus(p: Pull, event: EventRow | undefined, today = todayISO()): Status {
+  const daysTo = event?.event_date ? daysBetween(today, event.event_date) : 999
+  const owes = pullClientOwes(p)
+  if (!p.transferred && daysTo >= 0) return { label: 'Poslať lístky', tone: daysTo <= 3 ? 'bad' : daysTo <= 14 ? 'act' : 'wait' }
+  if (owes > 0.004) return { label: `Dlží ${fmtEur(owes)}`, tone: daysTo < 0 ? 'bad' : 'wait' }
+  if (!p.settled) return { label: 'Nevyrovnané', tone: 'wait' }
+  return { label: 'Hotovo', tone: 'done' }
+}
+
 // ---------- Sales ----------
 
 export interface SaleCalc {

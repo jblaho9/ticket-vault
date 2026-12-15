@@ -76,7 +76,7 @@ export default function Dashboard() {
                 const d = daysBetween(today, e.event_date!)
                 return (
                   <li key={e.id}>
-                    <Link to="/vstupenky?f=active" className="upcoming-row">
+                    <Link to="/vstupenky?f=todo" className="upcoming-row">
                       <span className="upcoming-date">{fmtDate(e.event_date)}<span className="muted small"> · {d === 0 ? 'dnes' : `o ${d} d`}</span></span>
                       <span className="upcoming-name">{e.name}</span>
                       <span className={rem ? 'neg' : 'pos'}>{rem ? `${rem}/${total} nepredané` : 'všetko predané'}</span>
@@ -86,7 +86,7 @@ export default function Dashboard() {
               })}
             </ul>
           )}
-          <p className="small"><Link to="/financie">Mesačný prehľad →</Link></p>
+          <p className="small"><Link to="/financie">Mesačný prehľad</Link></p>
         </section>
       </div>
 
